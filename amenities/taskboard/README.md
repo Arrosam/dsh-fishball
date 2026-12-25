@@ -63,7 +63,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   before; each task that has something to do is told once to go on, and so is a Project session whose turn the archive cut (`cut`).
   A task that only waits for its own watch is told nothing, unless the archive cut its turn (`cutTasks`).
   A stop the owner or a manager had made stays. A Project session archived or restored in DSH itself does the same to its own Project
-  alone. Default refuses `default-project`.
+  alone. Default refuses `default-project`. No sub-Project is created or started under a Project that is archived (`project-archived`); one
+  that never had a session rests with its parent, one restored alone counts by itself.
   **Between Projects** (`src/project-exchange.js`): main and every Project session have
   `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
   `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;

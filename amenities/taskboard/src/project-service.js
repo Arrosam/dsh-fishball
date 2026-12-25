@@ -123,6 +123,12 @@ export function createProjectService({ board, closes, scheduler, instance, notif
    */
   const archiveUnderway = (project) => [...archiving].some((sessionIds) => sessionIds.includes(project.projectSessionId))
   const archivedOrUnderway = (project) => archiveUnderway(project) || archivedProject(project)
+  /**
+   * Whether `project` rests in the archive. One whose session never bound has none that an archive could take, so it rests with its
+   * parent; any other counts by itself, since a sub-Project may be restored alone (the owner, 2026-12-24).
+   */
+  const atRest = (doc, project) => archivedOrUnderway(project) || (project.parent_project_id !== null && project.id !== DEFAULT_PROJECT
+    && boundProjectSessionId(project) === null && atRest(doc, projectById(doc, project.parent_project_id, PROJECT.parentField)))
   /** Publish a fresh board frame after archive-state changes that do not write the board. */
   const publishFrame = () => {
     if (typeof notify !== 'function') return
@@ -133,7 +139,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const project = projectById(doc, id, field)
     if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, field)
     if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
-    if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, field)
+    if (atRest(doc, project)) throw refusal(CODE.projectArchived, field)
     return project
   }
 
@@ -237,7 +243,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       return done({ ok: true, sessionId })
     }
     // Again here: recovery and a replayed create have no start preconditions, and no brief may run in an archived Session.
-    if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, 'projectId')
+    if (atRest(doc, project)) throw refusal(CODE.projectArchived, 'projectId')
     if (project.firstTurn === PROJECT.firstTurn.failed) await board.write((current) => {
       const failed = current.projects.find((item) => item.id === projectId)
       return failed === undefined ? {} : { doc: { ...current, projects: current.projects.with(current.projects.indexOf(failed), retried(failed)) } }
@@ -321,6 +327,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
           return { id: existing.id }
         }
       }
+      const parent = doc.projects.find((project) => project.id === args.parent_project_id)
+      if (parent !== undefined && atRest(doc, parent)) throw refusal(CODE.projectArchived, PROJECT.parentField)
       const result = createProject(doc, args, newId, {
         at,
         ownerWords: options?.ownerWords ?? NO_OWNER_WORDS,
@@ -534,11 +542,12 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   /**
    * A bound start-failed Project may be archived or deleted, but no Project of the subtree while a start of it runs: a
    * retried record keeps reading start-failed until it settles, and core checks only the subtree's root, so the
-   * protection of a starting Project is kept here. One that has not bound has no Session in the subtree's list yet.
+   * protection of a starting Project is kept here. One that has not bound has no Session in the subtree's list yet: only an archive
+   * waits for it (`unbound`), which would leave the Session it is about to get at work.
    */
-  function refuseWhileStarting(doc, project, field) {
+  function refuseWhileStarting(doc, project, field, { unbound = false } = {}) {
     const view = projection(doc)
-    const starts = (item) => ensuring.has(item.id) && item.projectSessionStatus !== SESSION_STATUS.active && boundProjectSessionId(item) !== null
+    const starts = (item) => ensuring.has(item.id) && item.projectSessionStatus !== SESSION_STATUS.active && (unbound || boundProjectSessionId(item) !== null)
     if (view.descendants(project.id).some((id) => starts(view.byId.get(id)))) throw refusal(CODE.projectSessionUnavailable, field)
   }
 
@@ -548,7 +557,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
    * `prepare`: a board write needed before core changes anything, made once nothing refuses and no start can come in between.
    */
   async function changeArchive({ project, field, instruction }, projects, method, prepare = async () => {}) {
-    refuseWhileStarting(board.read(), project, field)
+    refuseWhileStarting(board.read(), project, field, { unbound: method === 'archive' })
     if (boundProjectSessionId(project) === null) throw refusal(CODE.projectSessionUnavailable, field)
     const pss = projectSessionsCapability()
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
