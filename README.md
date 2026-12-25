@@ -4,7 +4,7 @@
 
 <h1>Fishball for DSH</h1>
 
-<p><b>A highly extensible personal agent that stays local, keeps your data private, and runs your other AI sessions for you.</b></p>
+<p><b>A highly extensible personal agent that runs on your own machine and looks after your other AI sessions for you.</b></p>
 
 <p>
   <a href="#why-fishball"><b>Why Fishball</b></a> ·
@@ -22,7 +22,7 @@
   <img alt="DSH 0.3.0 line" src="https://img.shields.io/badge/DSH-%E2%89%A5%200.3.0--rc.2%20(0.3.0%20line)-a78bfa?labelColor=0c1219">
   <br>
   <img alt="Protocol" src="https://img.shields.io/badge/protocol-MCP%20%2B%20OAuth%202.1-38bdf8?labelColor=0c1219">
-  <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A5%2024.9-3c873a?logo=nodedotjs&logoColor=white&labelColor=0c1219">
+  <img alt="Node" src="https://img.shields.io/badge/node-24.22.3%2B%20%7C%2026.13.1%2B-3c873a?logo=nodedotjs&logoColor=white&labelColor=0c1219">
   <a href="https://github.com/Arrosam/dsh-fishball/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Arrosam/dsh-fishball?color=eab308&labelColor=0c1219"></a>
 </p>
 
@@ -40,7 +40,7 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 - **Project sessions (1.4.0).** Every Project has a session of its own that you can talk to, and each task is led by its own session.
 - **Reach it from other agents and your phone.** Claude Code, your own scripts or another DSH connect over MCP with OAuth 2.1, and a phone pairs by scanning a QR code.
 
-**Install in three steps**
+**Install in three steps** (macOS or Linux for now; on Windows, please wait for the desktop app)
 
 1. Quit DSH, then add the bundle version for your DSH release:
    - **DSH 0.2.2 line (from `0.2.2-rc.3`):** `dsh plugin --profile web add dsh-fishball-bundle@1.3.0`
@@ -52,7 +52,7 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 
 **Safety**
 
-- **Local first:** Fishball runs in a private child DSH on your own machine. Your data stays there unless you connect a remote target.
+- **Local first:** Fishball runs in a private child DSH on your own machine. What it reads goes to the model provider you choose, unless that model runs on your machine. Watches and remote targets can also send data out.
 - **No direct file edits:** Fishball reads and passes on information. Its only writes are its own private Skills.
 - **Scoped access:** an agent reaches only the sessions it started or that you handed over, and you can take a session back at any time.
 - **Secure transport:** plain HTTP is accepted only on loopback addresses, and each access token is shown once.
@@ -71,8 +71,6 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 ![Screenshot: Fishball's wrap-up of the sessions it looked after, and the two things that still need you](assets/screenshots/a2-fishball-chat.png)
 ![Screenshot: the Task Board home with its four counts and the shop-api release and docs Projects](assets/screenshots/a3-task-board.png)
 ![Screenshot: a session menu open on Hand over to Fishball or Claude Code, beside a session managed by Fishball with Take back](assets/screenshots/a4-hand-over.png)
-![Screenshot: the first-run wizard on the Fishball model step](assets/screenshots/a5-first-run.png)
-![Screenshot: diagram of what dsh-fishball-bundle installs: dsh-agent-connector and dsh-instance, with fishball-core in the child DSH](assets/screenshots/a6-packages.png)
 ![Screenshot: the question deck in dark theme](assets/screenshots/a7-question-deck-dark.png)
 
 ---
@@ -95,7 +93,7 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 
 ### Make your personal agent truly personal
 
-Fishball is a highly extensible personal agent that **stays on your machine**. Your sessions, tasks and memory stay local and private, and it can run on **your own local AI** models. It only reads and passes on information: it never edits your project files directly.
+Fishball is a highly extensible personal agent that **stays on your machine**. Your sessions and tasks are stored there. It sends what it needs to the model you choose, which can be **your own local AI** model. It only reads and passes on information: it never edits your project files directly.
 
 ---
 
@@ -132,8 +130,9 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 
 | Requirement | Detail |
 | --- | --- |
+| **System** | The plugin version supports macOS and Linux for now. On Windows, please wait for the desktop app. |
 | **DSH** | DSH Web or DSH-X on one of the supported release lines below. |
-| **Node.js** | `24.9+` for running DSH (`22.14+` for package tooling). |
+| **Node.js** | DSH 0.3.0 line: `24.22.3` or a later 24.x, or `26.13.1+`. DSH 0.2.2 line: `24.9+`. Package tooling: `22.14+`. |
 | **`$DSH_HOME`** | Default `~/.dsh` must be a **real, non-symlink** directory (otherwise `dsh-instance` refuses with `INVALID_MAIN_HOME`). |
 
 | DSH release line | Supported `engines.dsh` range | Fishball version |
@@ -309,7 +308,7 @@ Any MCP-compatible agent can manage sessions on a DSH running `dsh-agent-connect
 
 ## Privacy and safety
 
-- **Local first:** Fishball runs in a child DSH on your own machine. Your data stays there unless you connect a remote target.
+- **Local first:** Fishball runs in a child DSH on your own machine. What it reads goes to the model provider you choose, unless that model runs on your machine. Watches and remote targets can also send data out.
 - **No direct file edits:** Fishball reads and passes on information. Its only writes are its own private Skills.
 - **Scoped access:** agents only reach sessions they started or that you handed over, and you can take a session back at any time.
 - **Secure transport:** plain HTTP is allowed only on loopback addresses. Tokens are shown once.
