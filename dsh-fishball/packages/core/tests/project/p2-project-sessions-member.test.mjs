@@ -421,6 +421,7 @@ test('P2-member unarchive success: unarchives verified requested sessions sequen
   assert.deepEqual(repeatInstruction, { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] })
   assert.equal(world.queue.calls.length, 1, 'repeat while unarchived enqueues nothing')
   assert.equal(world.queue.records.length, 1, 'repeat while unarchived duplicates nothing')
+  assert.equal(world.handoffCalls.filter(([name]) => name === 'resumeReopen').length, 1, 'repeat while unarchived does not resume over the live Agent')
   assert.deepEqual(world.warnings, [], 'repeat while unarchived logs no warning')
 
   // A fresh archived -> unarchived cycle enqueues again with a new fresh cycle identity in its key.
