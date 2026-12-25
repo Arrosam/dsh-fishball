@@ -1,16 +1,10 @@
-import { lstat, realpath, readdir, readFile } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 export const PREFLIGHT = Object.freeze({
-  // Far above real installs: a few large libraries (googleapis, an AWS client) already pass 20,000.
-  maxEntries: 200000,
-  maxManifestBytes: 1024 * 1024,
   runtimeParts: ['fishball', 'runtime'],
   nodeModules: 'node_modules',
   git: '.git',
-  manifest: 'package.json',
-  // The names in the profile's node_modules that pnpm manages as whole folders: @scope, .bin, .pnpm.
-  managedFolder: /^[@.]/,
 })
 
 export class NativePreflightError extends Error {
@@ -46,14 +40,13 @@ async function assertOwnedPath(root, candidate) {
   }
   if (await realpath(candidate) !== candidate) fail('PREFLIGHT_CONTAINMENT', 'Private paths must be canonical.')
 }
-async function inspectAncestors(start, privateRoot, installRoot, scanRoots) {
+async function inspectAncestors(start, privateRoot, installRoot) {
   for (let current = start; ; current = path.dirname(current)) {
     const git = await stat(path.join(current, PREFLIGHT.git))
     if (git && !within(privateRoot, current)) fail('PREFLIGHT_GIT_ANCESTOR', 'External Git ancestor can redirect instruction/skill discovery: ' + current)
     const modules = path.join(current, PREFLIGHT.nodeModules)
     if (await stat(modules)) {
       const target = await realpath(modules)
-      if (within(privateRoot, target)) scanRoots.add(target)
       if (!within(privateRoot, target) && !within(installRoot, target)) fail('PREFLIGHT_NODE_ANCESTOR', 'External Node fallback directory is reachable: ' + modules)
     }
     if (path.dirname(current) === current) break
@@ -76,11 +69,13 @@ export async function preflight({ mainHome, runtimeRoot, workspace, mainWorkspac
     const opened = await canonical(candidate)
     if (within(opened, root) || within(root, opened)) warnings.push({ code: 'NESTED_WORKSPACE_VISIBLE', path: opened, message: 'This workspace exposes the attached runtime to filename discovery and explicit file access; it is not a security boundary.' })
   }
-  const scanRoots = new Set()
-  const profileModules = path.join(profileDir, PREFLIGHT.nodeModules)
-  await inspectAncestors(workspace, root, install, scanRoots)
-  await inspectAncestors(profileDir, root, install, scanRoots)
+  await inspectAncestors(workspace, root, install)
+  await inspectAncestors(profileDir, root, install)
   /*
+   * The installed plugins themselves are not inspected, as in DSH: a plugin, or a folder pnpm
+   * manages (@scope), may be a link to anywhere, of any size (the user, 2026-12-25). An enabled
+   * plugin that cannot load is named by its own check (PROFILE_INCOMPATIBLE).
+   *
    * No core-identity (PREFLIGHT_CORE_SHADOW) check. Maintainer decision (2026-11-11, V2 e2e round 2,
    * bug 1, decision A): a plugin that brings its own copy of a DSH core package is no longer refused
    * here. If that copy breaks DSH, the child fails to start and the existing start-failure detail
@@ -103,36 +98,5 @@ export async function preflight({ mainHome, runtimeRoot, workspace, mainWorkspac
       fail('PREFLIGHT_RESOLUTION', 'Fishball checkout package is shadowed by another copy: ' + entry.name)
     }
   }
-  const visited = new Set()
-  let count = 0
-  async function inspectTree(directory) {
-    const target = await realpath(directory)
-    if (within(install, target)) return
-    if (visited.has(target)) return
-    visited.add(target)
-    const entries = await readdir(target, { withFileTypes: true })
-    count += entries.length
-    if (count > PREFLIGHT.maxEntries) fail('PREFLIGHT_LIMIT', 'Dependency tree exceeds bounded preflight inspection; launch refused.')
-    for (const entry of entries) {
-      // Preserve the logical Node lookup path through symlinked scope containers.
-      const file = path.join(directory, entry.name)
-      if (entry.name === PREFLIGHT.manifest && entry.isSymbolicLink()) fail('PREFLIGHT_MANIFEST', 'Symlinked package identity is not supported: ' + file)
-      if (entry.isDirectory() || entry.isSymbolicLink()) {
-        // A plugin installed from a folder is a link to it: its code is loaded from there and not
-        // inspected (the owner, 2026-12-24). It dangles once that folder is moved or deleted.
-        if (entry.isSymbolicLink() && !(target === profileModules && PREFLIGHT.managedFolder.test(entry.name))) continue
-        const real = await existing(realpath, file)
-        // pnpm writes and deletes through a link in place of a folder it manages (seen with 10.33).
-        if (real === undefined || (!within(root, real) && !within(install, real))) fail('PREFLIGHT_LINK', 'External link in place of a folder pnpm manages: ' + file)
-        const info = await stat(real)
-        if (info?.isDirectory()) await inspectTree(file)
-      } else if (entry.name === PREFLIGHT.manifest) {
-        const info = await stat(file)
-        if (info.size > PREFLIGHT.maxManifestBytes) fail('PREFLIGHT_LIMIT', 'Package manifest too large: ' + file)
-        try { JSON.parse(await readFile(file, 'utf8')) } catch { fail('PREFLIGHT_MANIFEST', 'Invalid package manifest: ' + file) }
-      }
-    }
-  }
-  for (const directory of scanRoots) await inspectTree(directory)
   return { warnings }
 }

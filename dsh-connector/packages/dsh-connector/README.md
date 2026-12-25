@@ -303,9 +303,7 @@ stranger's requests lock out an agent with a valid credential:
 - **Token endpoint.** Refused requests of one address (a bad form, an unknown grant, a refused
   grant other than a wrong credential) count up to 150 a minute. Past that, a further refused
   request gets 429 instead of its error, but a request with a valid credential is still granted.
-  Wrong credentials keep their own limit (above). A signed `client_assertion` makes the connector
-  fetch the client's document, so such requests also share 150 a minute per address; a client
-  already granted a token this way since DSH started is exempt. Separately, one
+  Wrong credentials keep their own limit (above). Separately, one
   client id is granted at most 30 tokens a minute from one address; only its own granted requests
   count toward that.
 - **MCP endpoint.** A refused access token always gets 401 `invalid_token`, even while its address
