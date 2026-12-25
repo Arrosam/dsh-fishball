@@ -14,6 +14,10 @@
  *    only: a refused request never adds to it, so a stranger naming another client's id cannot
  *    fill it. It bounds how many tokens one client mints (the access-token map's memory).
  * 6. `grant_type`: missing is 400 `invalid_request`; with no handler 400 `unsupported_grant_type`.
+ * 6a. A signed client assertion (`private_key_jwt`) makes the handler fetch the caller's own address
+ *    before anything can be proved, so those requests share
+ *    RATE_LIMITS.tokenRequestsPerAddressPerWindow per address, counted before the handler. A client
+ *    id that was granted a token this way since the start is exempt: a flood never locks it out.
  * 7. The grant's handler. A success is written at once: a valid credential is never refused by
  *    FAILURE_LIMIT or by the address ceiling (X-SEC X-03, C-WIRE-2, security review 2026-12-08
  *    F1), so a stranger's requests on a shared address (loopback, the user's tunnel) never lock out
@@ -39,7 +43,7 @@
  * in parallel.
  */
 import {
-  BEARER_CHALLENGE, CLIENT_AUTH, GATE_SURFACE, GRANT_DISPATCH, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PATHS, RATE_LIMITS,
+  BEARER_CHALLENGE, CIMD_LIMITS, CLIENT_AUTH, GATE_SURFACE, GRANT_DISPATCH, HTTP_STATUS, OAUTH_ERROR, OAUTH_METADATA, PATHS, RATE_LIMITS,
   TIME_UNIT, TOKEN_ENDPOINT_LIMITS, authorizationServerMetadata, protectedResourceMetadata,
 } from '../../../mcp-schema/index.js'
 import { diagnosticOf } from '../../errors.js'
@@ -181,6 +185,15 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   const granted = createWindowLog(RATE_LIMITS.windowMs)
   /** Refused requests per address: the address ceiling, the bucket an anonymous flood lands in. */
   const refused = createWindowLog(RATE_LIMITS.windowMs)
+  /** Signed-assertion requests of clients not in `proven`, per address: step 6a. */
+  const unprovenAssertions = createWindowLog(RATE_LIMITS.windowMs)
+  /** Client ids granted with a signed assertion, least recently used first, at most CIMD_LIMITS.cacheEntriesMax. */
+  const proven = new Map()
+  function markProven(clientId) {
+    proven.delete(clientId)
+    while (proven.size >= CIMD_LIMITS.cacheEntriesMax) proven.delete(proven.keys().next().value)
+    proven.set(clientId, true)
+  }
   const perKey = createKeyedQueue()
 
   /** K1b `GrantRegistry.register`: a wiring bug (built-in, duplicate or unsupported type) throws. */
@@ -249,6 +262,13 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     const { handler, error } = handlerOf(form)
     if (handler === undefined) return refuseRead(res, address, at, error)
 
+    const asserted = auth.client.method === CLIENT_AUTH.privateKeyJwt
+    if (asserted && !proven.has(auth.client.clientId)) {
+      const assertionWaitMs = unprovenAssertions.retryAfterMs(address, at, RATE_LIMITS.tokenRequestsPerAddressPerWindow)
+      if (assertionWaitMs > 0) return writeOAuthError(res, OAUTH_ERROR.temporarilyUnavailable, rateLimitedHeaders(assertionWaitMs))
+      unprovenAssertions.add(address, at)
+    }
+
     let result
     try {
       result = await handler.handle(form, Object.freeze({ origin, client: auth.client, failureKey, now: at }))
@@ -262,6 +282,7 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     }
     if (result.ok) {
       granted.add(key, at)
+      if (asserted && auth.client.clientId !== undefined) markProven(auth.client.clientId)
       return writeToken(res, HTTP_STATUS.ok, result.body)
     }
     // RFC 6749 §5.2: a 401 `invalid_client` after Basic names the scheme the client used (K1 basicScheme).
