@@ -14,6 +14,7 @@ import { CLIENT_AUTH, oauthUrls } from '../../mcp-schema/index.js'
 import {
   ASSERTION_TYPE, AUDIENCE, AUTH_METHODS_FIELD, CLIENT_ID, ED25519, JWKS_URI, NOW, ORIGIN, OTHER_CLIENT_ID, OTHER_ORIGIN, P256, P384, P521,
   REFUSAL, RSA, RSA_OTHER, b64url, basePayload, chatgptDoc, cimdDoc, docWithout, freshJti, jwkOf, makeJwt, payloadWithout, privateJwkOf, rawToken,
+  UNLISTED_CLIENT_ID,
 } from '../support/private-key-jwt-fixtures.mjs'
 
 const CLIENT_ASSERTION_FILE = fileURLToPath(new URL('../../src/mcp/oauth-web/client-assertion.js', import.meta.url))
@@ -38,6 +39,12 @@ const expectOk = (result, clientId = CLIENT_ID) => {
 const expectRefusal = (result, reason, label = '') => {
   assert.equal(result.ok, false, label + ': expected ' + reason + ', got ' + JSON.stringify(result))
   assert.equal(result.reason, reason, label)
+}
+
+/** An id that is neither a canonical client id URL nor listed: which check names it first is open. */
+const expectUnusableId = (result, label) => {
+  assert.equal(result.ok, false, label + ': expected a refusal, got ' + JSON.stringify(result))
+  assert.ok([REFUSAL.clientMetadataInvalid, REFUSAL.clientNotListed].includes(result.reason), label + ': reason ' + result.reason)
 }
 
 const fakeLogger = () => {
@@ -212,12 +219,101 @@ export function registerPrivateKeyJwtVerifierCases(version) {
     assert.deepEqual(cimdCalls.map((c) => c.clientId), [CLIENT_ID])
   })
   for (const clientId of ['agent-a', 'http://agent.example/cimd.json', 'https://agent.example', 'https://agent.example/cimd.json#frag', 'https://user@agent.example/cimd.json', 'https://agent.example/a/../cimd.json', 'not a url']) {
-    row('claims (invalid client id URL ' + clientId + ')', 'iss/sub ' + JSON.stringify(clientId) + ' is not a valid CIMD client id URL -> client-metadata-invalid', async (mod) => {
-      const { verifier } = makeWorld(mod, { cimd: { ok: true, doc: cimdDoc({ client_id: clientId }) } })
+    row('claims (invalid client id URL ' + clientId + ')', 'iss/sub ' + JSON.stringify(clientId) + ' is not a valid CIMD client id URL and not listed -> refused without a fetch', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod, { cimd: { ok: true, doc: cimdDoc({ client_id: clientId }) } })
       const payload = basePayload({ iss: clientId, sub: clientId })
-      expectRefusal(await verify(verifier, clientOf({ assertion: makeJwt({ payload }).token })), REFUSAL.clientMetadataInvalid)
+      expectUnusableId(await verify(verifier, clientOf({ assertion: makeJwt({ payload }).token })), clientId)
+      assert.deepEqual([cimdCalls.length, jwksCalls.length], [0, 0], 'a refused client id was fetched')
     })
   }
+
+  // ---- The fixed official client list ----
+  // Every world below would verify the assertion if the id were accepted: the document names the id
+  // and a listed jwks_uri, and the key matches. Only the list can refuse a canonical unlisted id.
+  const CONNECTION_ID = (id) => 'https://chatgpt.com/oauth/' + id + '/client.json'
+  const signedAs = (clientId) => makeJwt({ payload: basePayload({ iss: clientId, sub: clientId }) }).token
+  for (const [label, clientId] of [
+    ['stable', 'https://chatgpt.com/oauth/client.json'],
+    ['per-connection', CONNECTION_ID('abc123')],
+    ['per-connection, every allowed character class', CONNECTION_ID('Az09_-')],
+    ['per-connection, one character', CONNECTION_ID('-')],
+  ]) {
+    row('client list (listed: ' + label + ')', clientId + ' is listed and verifies after one CIMD and one JWKS fetch', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod)
+      expectOk(await verify(verifier, clientOf({ assertion: signedAs(clientId), clientId })), clientId)
+      assert.deepEqual(cimdCalls.map((c) => c.clientId), [clientId])
+      assert.deepEqual(jwksCalls.map((c) => c.uri), [JWKS_URI])
+    })
+  }
+  for (const [label, clientId] of [
+    ['other host', UNLISTED_CLIENT_ID],
+    ['other host, official path', 'https://agent.example/oauth/client.json'],
+    ['look-alike host suffix', 'https://chatgpt.com.evil.example/oauth/client.json'],
+    ['look-alike host prefix', 'https://evilchatgpt.com/oauth/client.json'],
+    ['host with another character for the dot', 'https://chatgptxcom/oauth/client.json'],
+    ['subdomain', 'https://auth.chatgpt.com/oauth/client.json'],
+    ['other port', 'https://chatgpt.com:8443/oauth/client.json'],
+    ['other path', 'https://chatgpt.com/client.json'],
+    ['path prefix', 'https://chatgpt.com/x/oauth/client.json'],
+    ['extra path segment', 'https://chatgpt.com/oauth/a/b/client.json'],
+    ['empty segment', 'https://chatgpt.com/oauth//client.json'],
+    ['percent-encoded slash in id', CONNECTION_ID('a%2Fb')],
+    ['percent-encoded letter in id', CONNECTION_ID('%61bc')],
+    ['dot in id', CONNECTION_ID('a.b')],
+    ['tilde in id', CONNECTION_ID('a~b')],
+    ['query string', 'https://chatgpt.com/oauth/client.json?x=1'],
+    ['empty query string', 'https://chatgpt.com/oauth/client.json?'],
+    ['query string on a per-connection id', CONNECTION_ID('abc') + '?x=1'],
+    ['uppercase path', 'https://chatgpt.com/OAuth/client.json'],
+    ['uppercase file name', 'https://chatgpt.com/oauth/Client.json'],
+    ['trailing slash', 'https://chatgpt.com/oauth/client.json/'],
+    ['longer file name', 'https://chatgpt.com/oauth/client.jsonx'],
+    ['file name with another character for the dot', 'https://chatgpt.com/oauth/clientxjson'],
+  ]) {
+    row('client list (unlisted: ' + label + ')', clientId + ' is refused client-not-listed with zero CIMD and JWKS fetches', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod)
+      expectRefusal(await verify(verifier, clientOf({ assertion: signedAs(clientId), clientId })), REFUSAL.clientNotListed)
+      assert.deepEqual([cimdCalls.length, jwksCalls.length], [0, 0], 'an unlisted client id was fetched')
+    })
+  }
+  // Not canonical client id URLs either: both reasons are right, a fetch is not.
+  for (const [label, clientId] of [
+    ['http', 'http://chatgpt.com/oauth/client.json'],
+    ['dot segments', 'https://chatgpt.com/oauth/../oauth/client.json'],
+    ['dot-dot as id', CONNECTION_ID('..')],
+    ['percent-encoded dot-dot as id', CONNECTION_ID('%2e%2e')],
+    ['default port spelled out', 'https://chatgpt.com:443/oauth/client.json'],
+    ['uppercase host', 'https://CHATGPT.com/oauth/client.json'],
+    ['userinfo', 'https://chatgpt.com@evil.example/oauth/client.json'],
+    ['fragment', 'https://chatgpt.com/oauth/client.json#x'],
+    ['trailing newline', 'https://chatgpt.com/oauth/client.json\n'],
+  ]) {
+    row('client list (not canonical: ' + label + ')', JSON.stringify(clientId) + ' is refused with zero CIMD and JWKS fetches', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod)
+      expectUnusableId(await verify(verifier, clientOf({ assertion: signedAs(clientId) })), clientId)
+      assert.deepEqual([cimdCalls.length, jwksCalls.length], [0, 0], 'an unusable client id was fetched')
+    })
+  }
+
+  // ---- A listed client's key set stays on the official origin ----
+  for (const [label, jwksUri] of [
+    ['other host', 'https://agent.example/jwks.json'],
+    ['look-alike host', 'https://chatgpt.com.evil.example/oauth/jwks.json'],
+    ['subdomain', 'https://auth.chatgpt.com/oauth/jwks.json'],
+    ['other port', 'https://chatgpt.com:8443/oauth/jwks.json'],
+  ]) {
+    row('jwks origin (' + label + ')', 'a listed client whose jwks_uri is ' + jwksUri + ' is refused jwks-not-listed and the JWKS is never fetched', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod, { cimd: (id) => ({ ok: true, doc: cimdDoc({ client_id: id, jwks_uri: jwksUri }) }) })
+      expectRefusal(await verify(verifier, clientOf()), REFUSAL.jwksNotListed)
+      assert.deepEqual([cimdCalls.length, jwksCalls.length], [1, 0])
+    })
+  }
+  row('jwks origin (official, any path)', 'any jwks_uri on https://chatgpt.com is accepted', async (mod) => {
+    const jwksUri = 'https://chatgpt.com/keys/set.json?v=2'
+    const { verifier, jwksCalls } = makeWorld(mod, { cimd: (id) => ({ ok: true, doc: cimdDoc({ client_id: id, jwks_uri: jwksUri }) }) })
+    expectOk(await verify(verifier, clientOf()))
+    assert.deepEqual(jwksCalls.map((c) => c.uri), [jwksUri])
+  })
 
   // ---- aud ----
   for (const [label, aud] of [
@@ -349,10 +445,10 @@ export function registerPrivateKeyJwtVerifierCases(version) {
     ['method wrong case', cimdDoc({ token_endpoint_auth_method: 'PRIVATE_KEY_JWT' })],
     ['method private_key_jwt with plural none', cimdDoc({ [AUTH_METHODS_FIELD]: [CLIENT_AUTH.none] })],
     ['jwks_uri missing', docWithout('jwks_uri')],
-    ['jwks_uri http', cimdDoc({ jwks_uri: 'http://agent.example/jwks.json' })],
+    ['jwks_uri http', cimdDoc({ jwks_uri: 'http://chatgpt.com/jwks.json' })],
     ['jwks_uri relative', cimdDoc({ jwks_uri: '/jwks.json' })],
-    ['jwks_uri fragment', cimdDoc({ jwks_uri: 'https://agent.example/jwks.json#frag' })],
-    ['jwks_uri userinfo', cimdDoc({ jwks_uri: 'https://user@agent.example/jwks.json' })],
+    ['jwks_uri fragment', cimdDoc({ jwks_uri: 'https://chatgpt.com/jwks.json#frag' })],
+    ['jwks_uri userinfo', cimdDoc({ jwks_uri: 'https://user@chatgpt.com/jwks.json' })],
     ['jwks_uri non-string', cimdDoc({ jwks_uri: 42 })],
   ]) {
     row('metadata (' + label + ')', 'CIMD document ' + label + ' is refused client-metadata-invalid', async (mod) => {

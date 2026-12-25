@@ -284,7 +284,8 @@ For a client that signs in through a person's browser, such as
   (with an https `jwks_uri`). When the document's
   `token_endpoint_auth_methods_supported` also lists `none` (as ChatGPT's does), its token
   requests may use PKCE alone or carry a signed `client_assertion`; a presented assertion is
-  verified against that key set (RFC 7523). Loopback redirects (`http://127.0.0.1/...`) may use any port.
+  verified against that key set (RFC 7523). Only ChatGPT may sign in with `private_key_jwt`; any
+  other agent uses PKCE alone or connects with a token. Loopback redirects (`http://127.0.0.1/...`) may use any port.
 - The flow is the authorization code grant with PKCE `S256`. The authorization endpoint is the
   approval page. There a person enters a token and, optionally, a name for the agent, then presses
   **Authorize**. The page shows the client's name (marked unverified), the redirect host and this
