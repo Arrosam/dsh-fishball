@@ -77,6 +77,33 @@ async function noRecovery(t, label, { prepare, mutate, recovery } = {}) {
   return w
 }
 
+// ------------------------------------------------------------------------- the owner's Stop of main stands over the restart
+
+for (const [when, during] of [['at once', async () => {}], ['after a second restart', (w) => w.restart()]]) {
+  test('S05-C3-MAIN-STOP (ST main stopped -> restart -> main goes on ' + when + '): nothing is told while the Stop stands; once it ends the cut task is told once, on its own Session', async (t) => {
+    const w = await s05World(t)
+    const mark = w.mark()
+    await w.restart((doc) => ({ ...doc, paused: { reason: 'ownerStop', at: w.now() } }))
+    await w.startup()
+    await during(w)
+    for (let i = 0; i < 3; i += 1) { w.advance(30_000); await w.startup(); await w.evaluate() }
+    assert.deepEqual([w.since(mark).wakingRecords, w.since(mark).main], [[], []], 'while the Stop stands')
+    await w.store.change((doc) => ({ doc: { ...doc, paused: null } }))
+    for (let i = 0; i < 4; i += 1) { w.advance(30_000); await w.startup(); await w.evaluate() }
+    oneRecovery(w, w.since(mark), w.taskIds[0], 'after the Stop')
+  })
+}
+test('S05-C3-MAIN-STOP a task whose lane is not quiet once the Stop of main ends is not told', async (t) => {
+  const w = await s05World(t)
+  const mark = w.mark()
+  await w.restart((doc) => ({ ...doc, paused: { reason: 'ownerStop', at: w.now() } }))
+  await w.startup()
+  w.gate.recovery = () => false
+  await w.store.change((doc) => ({ doc: { ...doc, paused: null } }))
+  for (let i = 0; i < 4; i += 1) { w.advance(30_000); await w.startup(); await w.evaluate() }
+  assert.deepEqual(w.since(mark).wakingRecords, [])
+})
+
 // ----------------------------------------------------------------------------------- eligible: one recovery fact
 
 test('S05-C3-ELIGIBLE-1 (ST admitted -> restart): an unattended in_progress task with its own Session and an inherited admitted wake gets exactly one task-addressed recovery follow-up on its original Session; main gets zero; repeated observations, clock advances, another restart before admission and admission thereafter add no second recovery', async (t) => {
