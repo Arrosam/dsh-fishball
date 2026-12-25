@@ -12,7 +12,7 @@ const FIXTURE = Object.freeze({
   package: 'fixture-package', core: '@deepseek-ai/schemastery', coreSlot: '@deepseek-ai/dsh-core', linked: 'linked-plugin',
   version: '1.0.0', privateVersion: '2.0.0', invalidJson: '{',
   legacy: ['fishball', 'assistant'], marker: 'sentinel.txt', sentinel: 'existing synthetic data',
-  manifestBytes: 1024 * 1024, entries: 20_000, fileBatch: 64, filePrefix: 'entry-', manifestPadding: ' ',
+  manifestBytes: 1024 * 1024, entries: 200_000, fileBatch: 512, filePrefix: 'entry-', manifestPadding: ' ',
 })
 const CODE = Object.freeze({
   path: 'PREFLIGHT_PATH', containment: 'PREFLIGHT_CONTAINMENT', install: 'PREFLIGHT_INSTALL',
@@ -319,7 +319,7 @@ describe('native preflight manifest and tree limits', () => {
     })
   }
 
-  it('accepts 20,000 dependency entries across scan roots and refuses one more', async t => {
+  it('accepts 200,000 dependency entries across scan roots and refuses one more', async t => {
     const layout = await layoutFor(t)
     const roots = [layout.workspace, layout.profileDir].map(owner => join(owner, FIXTURE.modules))
     // Split the entries so the overflow checks the aggregate cap, not a single-directory cap.

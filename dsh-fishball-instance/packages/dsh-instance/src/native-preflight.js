@@ -2,7 +2,8 @@ import { lstat, realpath, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 export const PREFLIGHT = Object.freeze({
-  maxEntries: 20000,
+  // Far above real installs: a few large libraries (googleapis, an AWS client) already pass 20,000.
+  maxEntries: 200000,
   maxManifestBytes: 1024 * 1024,
   runtimeParts: ['fishball', 'runtime'],
   nodeModules: 'node_modules',
