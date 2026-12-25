@@ -22,6 +22,8 @@
  * - Direct step: a step that carries a direct input (the owner's typed message, or a direct message
  *   from a registered channel) takes every eligible member into that same step
  *   (D1, D3), ahead of the input, so the input supplies the turn and no second one is sent.
+ *   A task lane's step does so without a direct input too while a work session's open request or the owner's card
+ *   answer is pending: a task that waits for it inside its turn would otherwise never get it (owner report, 2026-12-25).
  *   On a task lane that is not current (closing, closed, archived or retired), L00 refuses the
  *   direct input too: only a verified owner reopen admits a new generation's instruction.
  * - Outcome: an admission (`user/message` with the id) settles the members message.js verifies; a
@@ -59,7 +61,7 @@ import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
 import { buildProjectMessage, buildWakeMessage, completeWakeItems, freezeWakeMessage, isProjectMessage, isProjectMessageRecord, projectMessageMatches, verifyAdmission, wakeDigest } from './message.js'
 import { isWakeMessageId, messageIdOf, projectMessageIdOf } from './queue.js'
-import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
+import { MAIN_TARGET, matchesTarget, WAKE_STORE, WAKE_TARGET_KIND, wakeRefusal, wakeTarget } from './store.js'
 
 const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending', stopped: 'stopped' })
 
@@ -169,6 +171,8 @@ function resumeRefusal(request, standing, agent) {
   return undefined
 }
 const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
+/** A work session's open request (its reference names the offer, events/wake.js `referenceOf`) or an owner's card answer: someone waits on it. */
+const isAwaited = (record) => isDeck(record) || (record.origin === WAKE_ORIGIN.connector && typeof record.payloadRef?.offerId === 'string')
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 export const restoredMessages = (agent) => [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
 
@@ -839,10 +843,18 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // ------------------------------------------------------------------ the direct step
 
+  /** Whether a task lane has something someone waits on (`isAwaited`) that it may take now; an unreadable queue holds nothing. */
+  function holdsAwaited(lane, include) {
+    if (lane.target.kind !== WAKE_TARGET_KIND.task) return false
+    try { return lane.queue.pending().some((record) => isAwaited(record) && include(record)) } catch { return false }
+  }
+
   /**
    * `agent/pre-step`: after the downstream decision, a step carrying a direct input gets every
    * eligible member in one message in front of it, synchronously; a step already carrying our
-   * message has that message extended instead of a second one. A build failure leaves the step
+   * message has that message extended instead of a second one. A task lane's step does the same without a direct input
+   * once a request or an answer someone waits on is pending (`isAwaited`): the task may be waiting for it in this very
+   * turn (a sleeping command), so its end would never come. A build failure leaves the step
    * as it was; a task lane whose standing is refused blocks all of its input (L00).
    */
   async function preStep(agent, payload, next) {
@@ -865,16 +877,18 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         return WAKE_DRIVER.reject
       }
     }
-    if (!current || !decision.messages.some(isDirectInput)) return decision
+    if (!current) return decision
     // A direct input always enters; it carries queued work only while the lane is current, and only work of its identity.
     const standing = standingOf(lane)
     if (standing.state !== STANDING.current) return decision
+    const include = deliverable(standing)
+    if (!decision.messages.some(isDirectInput) && !holdsAwaited(lane, include)) return decision
     const carried = decision.messages.find((message) => lane.frozen.has(message.id))
     // Never turn a foreign or edited same-id input back into the frozen message.
     if (carried && !ownedItems(lane, carried)) return decision
     const claimedBefore = new Set(lane.queue.members(carried?.id).map(({ seq }) => seq))
     let message
-    try { message = takeFrozen(lane, deliverable(standing), carried?.id, standing.identity, agent) } catch (error) {
+    try { message = takeFrozen(lane, include, carried?.id, standing.identity, agent) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }

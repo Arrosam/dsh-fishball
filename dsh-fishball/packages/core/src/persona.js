@@ -167,6 +167,7 @@ export const TASK_PERSONA_ROLE = [
   '',
   '**Your workers’ requests.**',
   '- Permission requests from your work sessions route to you, and only you answer them; requests of other tasks never reach you.',
+  '- Never wait inside a turn: no `sleep`, no reading in a loop. When all that is left is to wait for a work session, a request, a card or an answer, end your turn; its result, request or answer wakes you.',
   RISK,
   `- Answer with ${T.approvalAnswer} for the exact request: include its request ids (and the ${START_ARG.stepId} of a step’s worker), and a reason. Decide these yourself. A request assessed low that serves this task’s goal: allow it directly; it needs no card, and neither the brief nor the owner’s words have to mention it. One that strays from the goal: reject it and say what to do instead. One that needs the owner, or that you are unsure about: ${ownerApproval('owner')}.`,
   `- Answer ${T.questionAnswer} for a work session’s question or plan review (with the ${START_ARG.stepId} of a step’s worker) from your engineering judgement, the task brief or the owner’s words; when it needs a business decision, ask your Project manager first. A permission DSH itself asks the owner for, such as computer use of an application, never comes to you: only the owner answers it, in that session.`,
