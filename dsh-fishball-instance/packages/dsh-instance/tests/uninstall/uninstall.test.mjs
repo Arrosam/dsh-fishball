@@ -15,40 +15,34 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { cleanups, tempRoot } from '@dsh-instance/test-helpers/scratch'
+import { RECORDED, recordLaunch } from '../native-runtime/recorded-launch.mjs'
 import { importInstance, packageFile } from '../support/instance.mjs'
 import { CODE, EXIT, FIXTURE, LAYOUT, PS_ROWS, TEXT, UNKNOWN_CAUSES } from './constants.mjs'
 
 /** A canonical scratch main home (the runtime requires its own real path). */
 function mainHome(t) {
   const home = path.join(tempRoot(cleanups(t), FIXTURE.tempPrefix), FIXTURE.homeDir)
-  fs.mkdirSync(home, { mode: LAYOUT.dirMode })
+  fs.mkdirSync(home, { mode: RECORDED.dirMode })
   return home
 }
 const runtimeRoot = (home) => path.join(home, ...LAYOUT.runtime)
-const privateJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value) + '\n', { mode: LAYOUT.fileMode, flag: 'wx' })
-const treeKept = (home) => fs.existsSync(path.join(runtimeRoot(home), LAYOUT.active))
+const treeKept = (home) => fs.existsSync(path.join(runtimeRoot(home), RECORDED.active))
 
-/** The tree a launch leaves: the layout, then active.json naming one child and (unless `pid: false`) its pid.json. */
+/** The tree a launch leaves, or (`child: false`) the layout alone; answers the recorded instanceId. */
 async function recordedTree(sdk, home, { child = true, pid = true } = {}) {
-  const { prepareLayout } = await importInstance(sdk, 'src/native-runtime/files.js')
-  const { paths, marker } = await prepareLayout(home)
-  if (!child) return
-  const instanceId = randomUUID()
-  privateJson(path.join(paths.root, LAYOUT.active), { format: LAYOUT.format, hostId: marker.hostId, instanceId, installAnchor: LAYOUT.installAnchor })
-  const launch = path.join(paths.root, LAYOUT.launches, instanceId)
-  fs.mkdirSync(launch, { recursive: true, mode: LAYOUT.dirMode })
-  if (pid) privateJson(path.join(launch, LAYOUT.pid), { hostId: marker.hostId, instanceId, pid: FIXTURE.pid })
+  if (child) return (await recordLaunch(sdk, home, { pid: pid ? () => FIXTURE.pid : undefined })).instanceId
+  const { prepareLayout } = await importInstance(sdk, RECORDED.files)
+  await prepareLayout(home)
 }
 
 /** A `spawn` that plays one ps answer in Node's event order (stdout data, then close; error, then close). */
-function fakePs(probe) {
+function fakePs(probe, instanceId) {
   const calls = []
   const spawn = (command, args) => {
     calls.push({ command, args })
@@ -58,7 +52,7 @@ function fakePs(probe) {
     child.kill = () => true
     setImmediate(() => {
       if (probe.error) child.emit('error', Object.assign(new Error('dshi: ' + probe.error), { code: probe.error }))
-      const output = probe.output === 'listed' ? FIXTURE.listed(FIXTURE.pid) : probe.output
+      const output = probe.listed ? FIXTURE.listed(FIXTURE.pid, probe.listed(instanceId)) : probe.output
       if (output) child.stdout.emit('data', Buffer.from(output))
       child.emit('close', probe.exit)
     })
@@ -67,9 +61,9 @@ function fakePs(probe) {
   return { spawn, calls }
 }
 
-async function uninstall(sdk, home, probe) {
+async function uninstall(sdk, home, probe, instanceId) {
   const { createNativeRuntime } = await importInstance(sdk, 'src/native-runtime/index.js')
-  const ps = fakePs(probe)
+  const ps = fakePs(probe, instanceId)
   try { return { value: await createNativeRuntime({ mainHome: home }, { spawn: ps.spawn }).uninstall(), ps } } catch (error) { return { error, ps } }
 }
 
@@ -97,13 +91,19 @@ eachSdk((sdk) => {
   for (const r of PS_ROWS) {
     caseTest(sdk, 'UNINST-DT', r.row, `a recorded child whose ps probe ends "${r.row}" → ${r.outcome === 'removed' ? 'the tree is removed' : 'refused ' + CODE[r.outcome] + ', nothing removed'}`, async (t) => {
       const home = mainHome(t)
-      await recordedTree(sdk, home)
-      const outcome = await uninstall(sdk, home, r.probe)
+      const instanceId = await recordedTree(sdk, home)
+      const outcome = await uninstall(sdk, home, r.probe, instanceId)
       EXPECT[r.outcome](home, outcome)
       // ps was asked about the recorded pid, so the row tests the ps answer, not an earlier refusal.
       assert.ok(outcome.ps.calls.some((c) => c.args.includes(String(FIXTURE.pid))), JSON.stringify(outcome.ps.calls))
     })
   }
+  caseTest(sdk, 'UNINST-DT', 'ps arguments', 'ps is asked for the number and the whole, unwrapped command line', async (t) => {
+    const home = mainHome(t)
+    await recordedTree(sdk, home)
+    const { ps } = await uninstall(sdk, home, { exit: 1, output: '' })
+    assert.deepEqual(ps.calls[0], { command: FIXTURE.ps, args: FIXTURE.psArgs(FIXTURE.pid) })
+  })
   caseTest(sdk, 'UNINST-DT', 'no pid record', 'an active record with no pid record for it → refused CHILD_STATE_UNKNOWN, nothing removed', async (t) => {
     const home = mainHome(t)
     await recordedTree(sdk, home, { pid: false })
