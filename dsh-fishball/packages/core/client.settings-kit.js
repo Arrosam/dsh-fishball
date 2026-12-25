@@ -1140,6 +1140,8 @@ window.__ModuleLoader__.load({
         const effortSaved = efforts.some((effort) => effort.id === value?.reasoningEffort) ? value.reasoningEffort : KIT.unset
         const options = [
           ...(unsetLabel === undefined ? [] : [{ value: KIT.unset, label: unsetLabel }]),
+          // Without an option of its value a browser shows the first one as chosen, and choosing that one is then no change.
+          ...(unsetLabel === undefined && current === KIT.unset ? [{ value: KIT.unset, label: copy.word('notSet'), disabled: true }] : []),
           ...(current !== KIT.unset && !selected ? [{ value: current, label: value.provider + ' / ' + value.model, disabled: true }] : []),
           ...choices.map((choice) => ({ value: choice.value, label: choice.label })),
         ]
